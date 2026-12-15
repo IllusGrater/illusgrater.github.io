@@ -165,8 +165,8 @@ function draw(){
     let debugToD = ((lifetime * 120) % 3600) / 3600;
     console.log(floor(debugToD * 24))
     
-    mixShader.setUniform("timeOfDayNormalized", debugToD);
-    //mixShader.setUniform("timeOfDayNormalized", getNormalizedTimeOfDay());
+    //mixShader.setUniform("timeOfDayNormalized", debugToD);
+    mixShader.setUniform("timeOfDayNormalized", getNormalizedTimeOfDay());
     mixShader.setUniform("accentRamp", accentTintRamp);
     mixShader.setUniform("baseRamp", baseTintRamp);
 
