@@ -129,7 +129,7 @@ async function setup(){
 
 
     buffers.push(new CafeBuffer(
-        1200, 1200, 1800, 1800, 405, 0,
+        1800, 1800, 1800, 1800, 405, 0,
         728, 405, 4, 4,
         563, 126, 2, 4,
          "./assets/clockroom_cafe_base.webp",
