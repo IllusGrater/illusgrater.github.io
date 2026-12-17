@@ -158,7 +158,7 @@ class CafeBuffer extends GraphicsBuffer{
         targetFrame = min(targetFrame, frameLength - 1); 
 
         let frameId = blinkFrames[targetFrame];
-        if(frameId == -1){
+        if(frameId === -1){
             frameId = this.alternativeRestingEye? 3 : 0;
         }
 
@@ -327,7 +327,7 @@ class ClockRoomBuffer extends GraphicsBuffer{
         //usually if you establish that concept to the player
         //they will understand it.
         //its still kinda weird when the colon disappears though.
-        let flickerOn = this.curSS % 2 == 0;
+        let flickerOn = this.curSS % 2 === 0;
         let isPM = this.curHH >= 12? true : false;
 
         let digits = [firstDigit, secondDigit, flickerOn? 10 : 13, thirdDigit, fourthDigit, isPM? 11 : 12]

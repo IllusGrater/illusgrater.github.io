@@ -4,18 +4,28 @@
 
 let buffers = [];
 let allSetup = false;
+let firstTickDone = false;
 
 let sourceHeight = 1800;
 let sourceWidth = 2700;
 
 let foregroundLayer = null;
-let foregroundOffset = 1800 - 512;
+let foregroundOffset = sourceHeight - 512;
+
+let emissiveLayer = null; // i am going to just layer the emissive directly in shader
+                         //and to be fair, I could have just computed everything in the shader too
+let emissiveMask = null;
 
 let baseTintRamp = null;
 let accentTintRamp = null;
 let mixShader = null;
 
 let lifetime = 0;
+
+
+let baseMultColorRamp = new TimeDefinedRamp();
+let accentColorRamp = new TimeDefinedRamp();
+let emissiveRamp = new TimeDefinedRamp();
 
 //fun part, I am going to create a few ramps here and there
 //also I am going to add a few more stuff in the background first.
@@ -30,33 +40,69 @@ let lifetime = 0;
 
 //also i forgot the semicolon ;)
 
-
 let fragSrc = `
 precision highp float;
 varying vec2 vTexCoord;
 
 uniform float timeOfDayNormalized;
+uniform vec2 viewPortSize;
+uniform vec2 referenceSize;
+uniform vec4 bulbSizeOffset; //relative to the rescaled uv
+
+
+uniform float emissiveLightWidth;
+uniform float emissiveLightHeight;
+
+uniform vec3 baseMultColor;
+uniform vec3 accentColor;
+uniform vec3 emissiveColor;
+
 uniform sampler2D tex0;
-uniform sampler2D baseRamp;
-uniform sampler2D accentRamp;
+uniform sampler2D emissiveLight;
+uniform sampler2D emissiveRegion;
 
 
 
 void main() {
     vec4 color = texture2D(tex0, vTexCoord);
-    //sample the ramp too
-    vec2 tintSampleUV = vec2(timeOfDayNormalized, 0.5);
-    vec3 tintSample = texture2D(baseRamp, tintSampleUV).rgb;
-    vec3 accentSample = texture2D(accentRamp, tintSampleUV).rgb;
+
+
+    vec2 uvExpansion = viewPortSize / referenceSize;
+    vec2 rescaledUV = (vTexCoord - 0.5) * uvExpansion + 0.5;
+
+    float offBounds = step(0.0, rescaledUV.x) * step(0.0, rescaledUV.y);
+    offBounds *= step(0.0, 1.0 - rescaledUV.x) *step(0.0, 1.0 - rescaledUV.y);
+
+    vec3 glowRegion = texture2D(emissiveRegion, rescaledUV).rgb;
+    glowRegion *= offBounds;
+
+    glowRegion *= color.rgb * emissiveColor;
+
+
+    vec2 bulbsUV = rescaledUV;
+    bulbsUV.x -= bulbSizeOffset.z;
+    bulbsUV /= bulbSizeOffset.xy;
     
+
+    float bulbsOffbounds = step(0.0, bulbsUV.x) * step(0.0, bulbsUV.y);
+    bulbsOffbounds *= step(0.0, 1.0 - bulbsUV.x) *step(0.0, 1.0 - bulbsUV.y);
+    vec4 bulbs = texture2D(emissiveLight, bulbsUV);
+    bulbs *= bulbsOffbounds;
+
+
+
 
     //feature extraction
     float features = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
     features = max(0.0, (features - 0.5) * 2.0);
 
-    vec3 accent = features * accentSample;
-    vec3 outColor = min(color.rgb * tintSample + accent, 1.0);
+    vec3 accent = features * accentColor;
+    vec3 outColor = min(color.rgb * baseMultColor + accent, 1.0);
 
+    outColor += glowRegion.rgb;
+
+    //this is premultiplied already
+    outColor.rgb = outColor.rgb * (1.0 - bulbs.a) + bulbs.rgb;//mix(outColor.rgb, bulbs.rgb, bulbs.a);
 
     //gl_FragColor = vec4(features, features, features, 1.0);
     gl_FragColor = vec4(outColor, 1.0);
@@ -69,19 +115,19 @@ void main() {
 async function setup(){
     createCanvas(windowWidth, windowHeight, WEBGL);
 
-    //also replace with webp later
-    //3.2 mb of data is too much
+
+
     
     buffers.push(new ClockRoomBuffer(2700, 1800, 0, 0, 
-        "./cafe/clockroom_bg.png",
-        "./cafe/7seg_atlas.png",
+        "./assets/clockroom_bg.webp",
+        "./assets/7seg_atlas.webp",
         64, 64, -1060, 140
     ));
 
 
     buffers.push(new CafeBuffer(
         1800, 1800, 405, 0, 728, 405,
-         "./cafe/clockroom_cafe_base.png", "./cafe/cafe_eye.png",
+         "./assets/clockroom_cafe_base.webp", "./assets/cafe_eye.webp",
         2, 2, 256, 256));
 
     noStroke();
@@ -98,37 +144,64 @@ async function setup(){
 
     //also did you know that powerpoints are just zip files?
 
-    foregroundLayer = await loadImage("./cafe/clockroom_fg.png");
-    baseTintRamp = await loadImage("./cafe/ramp_base.png");
-    accentTintRamp = await loadImage("./cafe/ramp_add.png")
+    foregroundLayer = await loadImage("./assets/clockroom_fg.webp");
+    emissiveLayer = await loadImage("./assets/clockroom_em.webp");
+    emissiveMask = await loadImage("./assets/clockroom_em_mask.webp");
+
     mixShader = createFilterShader(fragSrc);
 
     //you know, last time when i used p5.js, loadImage was still a sync function
     //they changed it to async now
 
     allSetup = true;
-
-
 }
 
-function getNormalizedTimeOfDay(){
-    //i ended up writing all these in vscode
-    //could have used webstorm but i don't have it installed here
-    // and i think webstorm is charged too?
-    
-    //oh nvm, its possible to use it non-commercially for free now
+function firstTick(){
+    ///SETUP THEM RAMPS!!!
+    baseMultColorRamp.addNewKeyframe(0, 0, color('#3e579f'))
+    baseMultColorRamp.addNewKeyframe(5, 0, color('#3e579f'))
+    baseMultColorRamp.addNewKeyframe(5, 30, color('#b386af'))
+    baseMultColorRamp.addNewKeyframe(6, 0, color('#ffc37d'))
+    baseMultColorRamp.addNewKeyframe(7, 50, color('#ffefb9'))
+    baseMultColorRamp.addNewKeyframe(12, 0, color('#ffffff'))
+    baseMultColorRamp.addNewKeyframe(14, 0, color('#ffffff'))
+    baseMultColorRamp.addNewKeyframe(15, 30, color('#ffebb5'))
+    baseMultColorRamp.addNewKeyframe(16, 0, color('#ffb489'))
+    baseMultColorRamp.addNewKeyframe(17, 0, color('#c772c0'))
+    baseMultColorRamp.addNewKeyframe(17, 30, color('#7296c4'))
 
-    //do your math compiler!
-    let secondsPerDay = 24 * 60 * 60;
 
-    let currentTime = hour() * 3600 + minute() * 60 + second()
+    accentColorRamp.addNewKeyframe(0, 0, color('#194649'))
+    accentColorRamp.addNewKeyframe(5, 0, color('#194649'))
+    accentColorRamp.addNewKeyframe(5, 30, color('#692829'))
+    accentColorRamp.addNewKeyframe(6, 0, color('#6b491a'))
+    accentColorRamp.addNewKeyframe(7, 50, color('#000'))
+    accentColorRamp.addNewKeyframe(12, 0, color('#111B22'))
+    accentColorRamp.addNewKeyframe(14, 0, color('#111B22'))
+    accentColorRamp.addNewKeyframe(15, 30, color('#241A0A'))
+    accentColorRamp.addNewKeyframe(16, 0, color('#7c4f15'))
+    accentColorRamp.addNewKeyframe(17, 0, color('#692829'))
+    accentColorRamp.addNewKeyframe(17, 30, color('#194649'))
+
+    emissiveRamp.addNewKeyframe(0, 0, color('#fff'))
+    emissiveRamp.addNewKeyframe(5, 0, color('#fff'))
+    emissiveRamp.addNewKeyframe(5, 30, color('#000'))
+    emissiveRamp.addNewKeyframe(17, 0, color('#333'))
+    emissiveRamp.addNewKeyframe(17, 30, color('#fff'))
 
 
-    return currentTime / secondsPerDay;
+    //its actually not very computation heavy. even a i486 can probably run these at 60fps
+    //not with javascript though
 }
+
 
 function draw(){
     if(!allSetup) return;
+    if(!firstTickDone){
+        firstTick();
+    }
+
+
 
 
     background(0);
@@ -139,36 +212,39 @@ function draw(){
     updateBuffers(dt);
 
 
-    {
-        push();
+    push();
 
-        let scaleRatio = windowHeight / sourceHeight;
-        let intendedWidth = sourceWidth * scaleRatio;
-        let drawPosX = windowWidth * 0.5 - intendedWidth * 0.5;
+    let scaleRatio = windowHeight / sourceHeight;
+    let intendedWidth = sourceWidth * scaleRatio;
+    let drawPosX = windowWidth * 0.5 - intendedWidth * 0.5;
 
-        translate(-windowWidth * 0.5 + drawPosX, -windowHeight * 0.5);
-        scale(scaleRatio);
-        
-        renderFullFrame(); //this might need to be rendered on to a buffer later because I also need to run a shader on it
-        //depends, because the canvas is already in webgl mode.
+    translate(-windowWidth * 0.5 + drawPosX, -windowHeight * 0.5);
+    scale(scaleRatio);
+    
+    renderFullFrame();
 
-        //the foreground is literally just the foreground
-        //so we are not gonna give it an extra canvas here.
-        image(foregroundLayer, 0, foregroundOffset);
 
-        pop();
 
-    }
+    pop();
 
     //set up the shader!!!!!!
 
-    let debugToD = ((lifetime * 120) % 3600) / 3600;
-    console.log(floor(debugToD * 24))
+    let debugToD = ((lifetime * 60 * 24) % 86400);
+    let curTime = hour() * 3600 + minute() * 60 + second();
+    debugToD = curTime;
+    let baseMultColor = baseMultColorRamp.getColorAtTime(debugToD);
+    let accentColor = accentColorRamp.getColorAtTime(debugToD);
+    let emissive = emissiveRamp.getColorAtTime(debugToD);
     
-    //mixShader.setUniform("timeOfDayNormalized", debugToD);
-    mixShader.setUniform("timeOfDayNormalized", getNormalizedTimeOfDay());
-    mixShader.setUniform("accentRamp", accentTintRamp);
-    mixShader.setUniform("baseRamp", baseTintRamp);
+    
+    mixShader.setUniform("referenceSize", [intendedWidth, windowHeight]);
+    mixShader.setUniform("viewPortSize", [windowWidth, windowHeight])
+    mixShader.setUniform("emissiveLight", emissiveLayer);
+    mixShader.setUniform("emissiveRegion", emissiveMask);
+    mixShader.setUniform("bulbSizeOffset", [emissiveLayer.width / sourceWidth, emissiveLayer.height / sourceHeight, (sourceWidth - emissiveLayer.width) / sourceWidth, 0]);
+    mixShader.setUniform("baseMultColor", getNormalizedColor(baseMultColor));
+    mixShader.setUniform("accentColor", getNormalizedColor(accentColor));
+    mixShader.setUniform("emissiveColor", getNormalizedColor(emissive));
 
     filter(mixShader);
 
@@ -224,8 +300,15 @@ function renderFullFrame(){
         image(buffer.buffer, 0, 0);
         pop();
     }
+
+    //the foreground is literally just the foreground
+    //so we are not gonna give it an extra canvas here.
+    image(foregroundLayer, 0, foregroundOffset);
     
 }
+
+
+
 
 function windowResized(event) {
   resizeCanvas(windowWidth, windowHeight);

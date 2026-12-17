@@ -54,6 +54,78 @@ class GraphicsBuffer {
 
 
 
+class TimeDefinedRamp{
+
+    constructor(){
+        this.colorKeyframes = [];
+        this.timeKeyframes = [];
+
+        this.currentHeadIndex = 0;
+    }
+
+
+    addNewKeyframe(hour, minute, col){
+        let keyframeSampleTime = hour * 60 * 60 + minute * 60;
+        this.colorKeyframes.push(col);
+        this.timeKeyframes.push(keyframeSampleTime);
+    }
+
+    getColorAtTimeHMS(hour, minute, second){
+        return this.getColorAtTime(hour * 60 * 60 + minute * 60 + second);
+    }
+
+    getColorAtTime(currentTime){
+        let head = -1;
+        
+        
+        if(this.timeKeyframes.length === 0) return; //impossible, though.
+
+        //example input - [5, 12, 15, 19, 22], 
+        // time = 4 -> head = -1
+        // time = 6 -> head = 0
+        // ..
+        // time = 20 -> head = 3
+        // time = 23 -> head = 4, etc.
+
+        for(let i = 0; i < this.timeKeyframes.length; i++){
+            let headSampleTime = this.timeKeyframes[i];
+            if(currentTime < headSampleTime){
+                break;
+            }
+            head = i;
+        }
+
+
+        let wrappedNext = (head + 1 + this.timeKeyframes.length) % this.timeKeyframes.length;
+        let wrappedHead = (head + this.timeKeyframes.length) % this.timeKeyframes.length;
+        
+        //if next is less than head (i.e. head = -1 -> wraps to last index)
+        //shift head back by 24 hours
+
+        let shiftBack = 24 * 60 * 60;
+        let nextKeyframeTime = this.timeKeyframes[wrappedNext];
+        let headKeyframeTime = this.timeKeyframes[wrappedHead];
+
+        if(head === -1){
+            headKeyframeTime -= shiftBack;
+        }
+        else if (wrappedNext === 0){
+            nextKeyframeTime += shiftBack;
+        }
+        
+        let normalizedProgress = (currentTime - headKeyframeTime) / (nextKeyframeTime - headKeyframeTime);
+
+
+        let headColor = this.colorKeyframes[wrappedHead];
+        let nextColor = this.colorKeyframes[wrappedNext];
+        //surprisingly, because I have picked so many colors already, rgb is the actual correct way to blend them.
+        return lerpColor(headColor, nextColor, { amount: normalizedProgress, lerpMode: RGB });
+
+    }
+
+
+}
+
 /*
 # LICENSE
 This file is part of the project under the GRATER-J license.
