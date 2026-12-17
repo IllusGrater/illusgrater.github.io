@@ -129,10 +129,16 @@ async function setup(){
 
 
     buffers.push(new CafeBuffer(
-        1800, 1800, 405, 0,
-        728, 405, 256, 256,
-        563, 126, 512, 256,
-         "./assets/clockroom_cafe_base.webp", "./assets/cafe_eye.webp",));
+        1200, 1200, 1800, 1800, 405, 0,
+        728, 405, 4, 4,
+        563, 126, 2, 4,
+         "./assets/clockroom_cafe_base.webp",
+         "./assets/cafe_eye.webp",
+         "./assets/clockroom_cafe_hair.webp",
+        ));
+
+    //I PROBABLY HAVE ADHD, but i never got a check-up
+    //so i don't know either
 
     noStroke();
 
@@ -142,9 +148,12 @@ async function setup(){
         await buffer.loadRequiredResources();
     }
 
-    //fun fact, while png is a lossless format
-    //the data is compressed.
-    //still, its a waste to draw the whole image with 80% of it being transparent.
+    //it used to be png, now i replaced everything with webp
+    //i would also like to replace everything with an atlas too
+    //but that would also be a bit too far fetched
+    //hell, all my assets combined are even smaller than p5.min.js.
+
+    //also atlas + shader is like a bit too annoying to compute
 
     //also did you know that powerpoints are just zip files?
 
@@ -153,6 +162,8 @@ async function setup(){
     emissiveMask = await loadImage("./assets/clockroom_em_mask.webp");
 
     mixShader = createFilterShader(fragSrc);
+    mixShader.setUniform("emissiveLight", emissiveLayer);
+    mixShader.setUniform("emissiveRegion", emissiveMask);
 
     //you know, last time when i used p5.js, loadImage was still a sync function
     //they changed it to async now
@@ -243,8 +254,7 @@ function draw(){
     
     mixShader.setUniform("referenceSize", [intendedWidth, windowHeight]);
     mixShader.setUniform("viewPortSize", [windowWidth, windowHeight])
-    mixShader.setUniform("emissiveLight", emissiveLayer);
-    mixShader.setUniform("emissiveRegion", emissiveMask);
+
     mixShader.setUniform("bulbSizeOffset", [emissiveLayer.width / sourceWidth, emissiveLayer.height / sourceHeight, (sourceWidth - emissiveLayer.width) / sourceWidth, 0]);
     mixShader.setUniform("baseMultColor", getNormalizedColor(baseMultColor));
     mixShader.setUniform("accentColor", getNormalizedColor(accentColor));

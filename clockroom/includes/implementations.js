@@ -14,6 +14,8 @@ let cafeShaderFragSrc = `
 precision highp float;
 varying vec2 vTexCoord;
 
+uniform float time;
+
 //trusted source, do not care about anythign else
 uniform vec4 eyeAtlasInfo; //xy - offset in atlas, zw - size in atlas
 uniform vec4 eyePartInfo;
@@ -22,6 +24,8 @@ uniform vec4 earPartInfo;
 
 uniform sampler2D body;
 uniform sampler2D earAndEyeAtlas;
+uniform sampler2D hair;
+
 
 float clipRect(vec2 uv){
     float L = step(0.0, uv.x);
@@ -57,12 +61,21 @@ vec4 premultAlphaBlend(vec4 base, vec4 over){
 void main() {
     vec4 color = texture2D(body, vTexCoord);
 
+
+    //fragment sway
+    vec2 swayUV = vTexCoord;
+    float swayStrength = 1.0 - exp(-vTexCoord.y * 2.0 + 0.3);
+    float horizontalSway = sin(time + vTexCoord.y * 6.28) * 0.01;
+    swayUV.x += horizontalSway * swayStrength;
+    vec4 hairSample = texture2D(hair, swayUV);
+
     vec4 outColor = color;
     vec4 eyeSample = sampleAtlas(vTexCoord, eyeAtlasInfo, eyePartInfo);
 
     vec4 earSample = sampleAtlas(vTexCoord, earAtlasInfo, earPartInfo);
 
 
+    outColor = premultAlphaBlend(hairSample, outColor);
     outColor = premultAlphaBlend(outColor, earSample);
     outColor = premultAlphaBlend(outColor, eyeSample);
     
@@ -73,11 +86,14 @@ void main() {
 
 
 class CafeBuffer extends GraphicsBuffer{
-    constructor(sizex, sizey, intendedX, intendedY,
-         eyePosX, eyePosY, eyeFrameWidth, eyeFrameHeight,
-         earPosX, earPosY, earFrameWidth, earFrameHeight,
-          bodyPath, eyeAndEarAtlasPath){
+    constructor(sizex, sizey, referenceSizeX, referenceSizeY, intendedX, intendedY,
+         eyePosX, eyePosY, eyeFrameCountX, eyeFrameCountY,
+         earPosX, earPosY, earFrameCountX, earFrameCountY,
+          bodyPath, eyeAndEarAtlasPath, hairPath){
         super(sizex, sizey, intendedX, intendedY);
+
+        this.referenceSizeX = referenceSizeX;
+        this.referenceSizeY = referenceSizeY;
         this.intendedX = intendedX;
         this.intendedY = intendedY;
 
@@ -85,25 +101,23 @@ class CafeBuffer extends GraphicsBuffer{
 
         this.bodyPath = bodyPath;
         this.eyeAndEarAtlasPath = eyeAndEarAtlasPath;
+        this.hairPath = hairPath; //i am thinking about just a simple sway in the shader
+                                  //just to create the illusion of hair movement.   
         
 
         this.shader = createShader(cafeShaderVertSrc, cafeShaderFragSrc);
 
-        //convert these to uv later :)
-
         this.eyePosX = eyePosX;
         this.eyePosY = eyePosY;
-        this.eyeFrameWidth = eyeFrameWidth;
-        this.eyeFrameHeight = eyeFrameHeight;
-        this.eyeFrameCountX = 4;
-        this.eyeFrameCountY = 4;
+
+        this.eyeFrameCountX = eyeFrameCountX;
+        this.eyeFrameCountY = eyeFrameCountY;
 
         this.earPosX = earPosX;
         this.earPosY = earPosY;
-        this.earFrameWidth = earFrameWidth;
-        this.earFrameHeight = earFrameHeight;
-        this.earFrameCountX = 2;
-        this.earFrameCountY = 4;
+
+        this.earFrameCountX = earFrameCountX;
+        this.earFrameCountY = earFrameCountY;
 
         this.blinkInterval = 3;
         this.blinkIntervalOffset = 1;
@@ -131,6 +145,8 @@ class CafeBuffer extends GraphicsBuffer{
         this.earMovementFrames = [2, 2, 3, 4, 4, 5, 6, 2] //f0 and f1 are eyes in ear's perspective
         this.wasLongBlink = false;
         this.firstDraw = true;
+
+        this.storedDeltaTime = 0; // trigger 1 update every 24 frames
 
         this.loadRequiredResources();
     }
@@ -161,7 +177,7 @@ class CafeBuffer extends GraphicsBuffer{
     }
 
     tickEar(dt){
-        let shouldUpdateFrame = false;
+        let shouldUpdateFrame = false; //force always if you want full effect
         if(this.isEarMoving){
             this.earMoveTime += dt;
             let earData = this.getAnimationFrame(this.earMoveTime, this.earMovementFrames, 2);
@@ -186,14 +202,19 @@ class CafeBuffer extends GraphicsBuffer{
     }
 
     tickInternal(dt){
-        let shouldUpdateFrame = false;
-        shouldUpdateFrame |= this.tickBlink(dt);
-        shouldUpdateFrame |= this.tickEar(dt);
-    
+        this.storedDeltaTime += dt;
+        if(this.storedDeltaTime < 0.08) return false;
+        
 
+        let shouldUpdateFrame = true; //since we already have the 24 fps limit, we can let them redraw
+        shouldUpdateFrame |= this.tickBlink(this.storedDeltaTime);
+        shouldUpdateFrame |= this.tickEar(this.storedDeltaTime);
+        
         this.intendedY = this.intendedYRaw + (sin(this.internalClock) * 0.5 + 0.5) * 15;
         shouldUpdateFrame |= this.firstDraw;
 
+        this.storedDeltaTime = 0;
+        
         return shouldUpdateFrame;
     }
 
@@ -230,12 +251,11 @@ class CafeBuffer extends GraphicsBuffer{
         }
         clear();
         //texture(this.base); 
-        this.shader.setUniform("body", this.base);
-        this.shader.setUniform("earAndEyeAtlas", this.eyes);
 
 
-        let atlasWidthRCP = 1 / this.eyes.width;
-        let atlasHeightRCP = 1 / this.eyes.height;
+
+        let atlasWidthRCP = 1 / this.eyesAndEars.width;
+        let atlasHeightRCP = 1 / this.eyesAndEars.height;
 
         let eyeOffsets = this.getOffsetsFromFrameIndex(this.blinkFrame,
                 this.eyeFrameCountX, this.eyeFrameCountY,
@@ -247,12 +267,6 @@ class CafeBuffer extends GraphicsBuffer{
             this.eyeFrameHeight * atlasHeightRCP
         ]);
 
-        this.shader.setUniform("eyePartInfo", [
-            this.eyePosX / this.sizex,
-            this.eyePosY / this.sizey,
-            this.sizex / this.eyeFrameWidth,
-            this.sizey / this.eyeFrameHeight //this makes it so that we can just multiply on top
-        ]);
 
         let earOffsets = this.getOffsetsFromFrameIndex(this.earFrame,
                 this.earFrameCountX, this.earFrameCountY,
@@ -265,12 +279,8 @@ class CafeBuffer extends GraphicsBuffer{
             this.earFrameHeight * atlasHeightRCP
         ]);
 
-        this.shader.setUniform("earPartInfo", [
-            this.earPosX / this.sizex,
-            this.earPosY / this.sizey,
-            this.sizex / this.earFrameWidth,
-            this.sizey / this.earFrameHeight //this makes it so that we can just multiply on top
-        ]);
+
+        this.shader.setUniform("time", this.internalClock);
 
 
 
@@ -327,7 +337,40 @@ class CafeBuffer extends GraphicsBuffer{
 
     async loadRequiredResources(){
         this.base = await loadImage(this.bodyPath);
-        this.eyes = await loadImage(this.eyeAndEarAtlasPath); //flipbook
+        this.eyesAndEars = await loadImage(this.eyeAndEarAtlasPath); //flipbook
+        this.hair = await loadImage(this.hairPath);
+
+        this.eyeFrameWidth = this.eyesAndEars.width / this.eyeFrameCountX;
+        this.eyeFrameHeight = this.eyesAndEars.height / this.eyeFrameCountY;
+
+        this.earFrameWidth = this.eyesAndEars.width / this.earFrameCountX;
+        this.earFrameHeight = this.eyesAndEars.height / this.earFrameCountY;
+
+
+
+
+
+        this.shader.setUniform("body", this.base);
+        this.shader.setUniform("earAndEyeAtlas", this.eyesAndEars);
+        this.shader.setUniform("hair", this.hair);
+
+
+
+        this.shader.setUniform("eyePartInfo", [
+            this.eyePosX / this.referenceSizeX,
+            this.eyePosY / this.referenceSizeY,
+            this.referenceSizeX / this.eyeFrameWidth,
+            this.referenceSizeY / this.eyeFrameHeight //this makes it so that we can just multiply on top
+        ]);
+
+        this.shader.setUniform("earPartInfo", [
+            this.earPosX / this.sizex,
+            this.earPosY / this.sizey,
+            this.referenceSizeX / this.earFrameWidth,
+            this.referenceSizeY / this.earFrameHeight //this makes it so that we can just multiply on top
+        ]);
+
+
         this.isReady = true;
 
     }
