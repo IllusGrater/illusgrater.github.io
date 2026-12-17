@@ -364,8 +364,8 @@ class CafeBuffer extends GraphicsBuffer{
         ]);
 
         this.shader.setUniform("earPartInfo", [
-            this.earPosX / this.sizex,
-            this.earPosY / this.sizey,
+            this.earPosX / this.referenceSizeX,
+            this.earPosY / this.referenceSizeY,
             this.referenceSizeX / this.earFrameWidth,
             this.referenceSizeY / this.earFrameHeight //this makes it so that we can just multiply on top
         ]);
