@@ -1,32 +1,6 @@
 
 
 
-
-let buffers = [];
-let allSetup = false;
-let firstTickDone = false;
-
-let sourceHeight = 1800;
-let sourceWidth = 2700;
-
-let foregroundLayer = null;
-let foregroundOffset = sourceHeight - 512;
-
-let emissiveLayer = null; // i am going to just layer the emissive directly in shader
-                         //and to be fair, I could have just computed everything in the shader too
-let emissiveMask = null;
-
-let baseTintRamp = null;
-let accentTintRamp = null;
-let mixShader = null;
-
-let lifetime = 0;
-
-
-let baseMultColorRamp = new TimeDefinedRamp();
-let accentColorRamp = new TimeDefinedRamp();
-let emissiveRamp = new TimeDefinedRamp();
-
 //fun part, I am going to create a few ramps here and there
 //also I am going to add a few more stuff in the background first.
 //I always like shader. Its just elegant.
@@ -76,7 +50,8 @@ void main() {
     vec3 glowRegion = texture2D(emissiveRegion, rescaledUV).rgb;
     glowRegion *= offBounds;
 
-    glowRegion *= color.rgb * emissiveColor;
+    glowRegion *= emissiveColor;
+    vec3 sourceColor = color.rgb;
 
 
     vec2 bulbsUV = rescaledUV;
@@ -99,7 +74,7 @@ void main() {
     vec3 accent = features * accentColor;
     vec3 outColor = min(color.rgb * baseMultColor + accent, 1.0);
 
-    outColor += glowRegion.rgb;
+    outColor.rgb = mix(outColor.rgb, sourceColor.rgb, glowRegion.rgb);
 
     //this is premultiplied already
     outColor.rgb = outColor.rgb * (1.0 - bulbs.a) + bulbs.rgb;//mix(outColor.rgb, bulbs.rgb, bulbs.a);
@@ -109,6 +84,34 @@ void main() {
 }
 `
 
+
+
+
+
+let buffers = [];
+let allSetup = false;
+let firstTickDone = false;
+
+let sourceHeight = 1800;
+let sourceWidth = 2700;
+
+let foregroundLayer = null;
+let foregroundOffset = sourceHeight - 512;
+
+let emissiveLayer = null; // i am going to just layer the emissive directly in shader
+                         //and to be fair, I could have just computed everything in the shader too
+let emissiveMask = null;
+
+let baseTintRamp = null;
+let accentTintRamp = null;
+let mixShader = null;
+
+let lifetime = 0;
+
+
+let baseMultColorRamp = new TimeDefinedRamp();
+let accentColorRamp = new TimeDefinedRamp();
+let emissiveRamp = new TimeDefinedRamp();
 
 
 
@@ -126,9 +129,10 @@ async function setup(){
 
 
     buffers.push(new CafeBuffer(
-        1800, 1800, 405, 0, 728, 405,
-         "./assets/clockroom_cafe_base.webp", "./assets/cafe_eye.webp",
-        2, 2, 256, 256));
+        1800, 1800, 405, 0,
+        728, 405, 256, 256,
+        563, 126, 512, 256,
+         "./assets/clockroom_cafe_base.webp", "./assets/cafe_eye.webp",));
 
     noStroke();
 
@@ -231,10 +235,10 @@ function draw(){
 
     let debugToD = ((lifetime * 60 * 24) % 86400);
     let curTime = hour() * 3600 + minute() * 60 + second();
-    debugToD = curTime;
-    let baseMultColor = baseMultColorRamp.getColorAtTime(debugToD);
-    let accentColor = accentColorRamp.getColorAtTime(debugToD);
-    let emissive = emissiveRamp.getColorAtTime(debugToD);
+    //debugToD = curTime;
+    let baseMultColor = baseMultColorRamp.getColorAtTime(curTime);
+    let accentColor = accentColorRamp.getColorAtTime(curTime);
+    let emissive = emissiveRamp.getColorAtTime(curTime);
     
     
     mixShader.setUniform("referenceSize", [intendedWidth, windowHeight]);

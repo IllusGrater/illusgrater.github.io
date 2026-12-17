@@ -1,22 +1,109 @@
+
+
+let cafeShaderVertSrc = `
+precision highp float;
+varying vec2 vTexCoord;
+attribute vec3 aPosition;
+void main() {
+    gl_Position = vec4(aPosition,1.0);
+    vTexCoord = (aPosition).xy * 0.5 + 0.5;
+}
+`
+
+let cafeShaderFragSrc = `
+precision highp float;
+varying vec2 vTexCoord;
+
+//trusted source, do not care about anythign else
+uniform vec4 eyeAtlasInfo; //xy - offset in atlas, zw - size in atlas
+uniform vec4 eyePartInfo;
+uniform vec4 earAtlasInfo;
+uniform vec4 earPartInfo;
+
+uniform sampler2D body;
+uniform sampler2D earAndEyeAtlas;
+
+float clipRect(vec2 uv){
+    float L = step(0.0, uv.x);
+    float R = step(uv.x, 1.0);
+
+    float U = step(0.0, uv.y);
+    float D = step(uv.y, 1.0);
+
+    return L * R * U * D;
+}
+
+vec4 sampleAtlas(vec2 uv, vec4 atlasInfo, vec4 partInfo){
+    //1. resize the uv to be exactly there
+
+    uv -= partInfo.xy;
+    vec2 scaledUV = uv * atlasInfo.zw * partInfo.zw;
+    vec2 clipUV = (uv * partInfo.zw);
+    float clipResult = clipRect(clipUV);
+    scaledUV += atlasInfo.xy;
+
+    
+    vec4 sample = texture2D(earAndEyeAtlas, scaledUV);
+    sample.rgb *= clipResult;
+    sample.a *= clipResult;
+    return sample;
+}
+
+vec4 premultAlphaBlend(vec4 base, vec4 over){
+
+    return base * (1.0 - over.a) + over.rgba;
+}
+
+void main() {
+    vec4 color = texture2D(body, vTexCoord);
+
+    vec4 outColor = color;
+    vec4 eyeSample = sampleAtlas(vTexCoord, eyeAtlasInfo, eyePartInfo);
+
+    vec4 earSample = sampleAtlas(vTexCoord, earAtlasInfo, earPartInfo);
+
+
+    outColor = premultAlphaBlend(outColor, earSample);
+    outColor = premultAlphaBlend(outColor, eyeSample);
+    
+
+    gl_FragColor = vec4(outColor.rgb, outColor.a);
+}
+`
+
+
 class CafeBuffer extends GraphicsBuffer{
-    constructor(sizex, sizey, intendedX, intendedY, eyePosX, eyePosY, bodyPath, eyePath, frameCountX, frameCountY, eyeFrameWidth, eyeFrameHeight){
+    constructor(sizex, sizey, intendedX, intendedY,
+         eyePosX, eyePosY, eyeFrameWidth, eyeFrameHeight,
+         earPosX, earPosY, earFrameWidth, earFrameHeight,
+          bodyPath, eyeAndEarAtlasPath){
         super(sizex, sizey, intendedX, intendedY);
         this.intendedX = intendedX;
         this.intendedY = intendedY;
 
         this.intendedYRaw = intendedY;
-        this.eyePosX = eyePosX;
-        this.eyePosY = eyePosY;
+
         this.bodyPath = bodyPath;
-        this.eyePath = eyePath;
+        this.eyeAndEarAtlasPath = eyeAndEarAtlasPath;
+        
+
+        this.shader = createShader(cafeShaderVertSrc, cafeShaderFragSrc);
 
         //convert these to uv later :)
 
-
-        this.frameCountX = frameCountX;
-        this.frameCountY = frameCountY;
+        this.eyePosX = eyePosX;
+        this.eyePosY = eyePosY;
         this.eyeFrameWidth = eyeFrameWidth;
         this.eyeFrameHeight = eyeFrameHeight;
+        this.eyeFrameCountX = 4;
+        this.eyeFrameCountY = 4;
+
+        this.earPosX = earPosX;
+        this.earPosY = earPosY;
+        this.earFrameWidth = earFrameWidth;
+        this.earFrameHeight = earFrameHeight;
+        this.earFrameCountX = 2;
+        this.earFrameCountY = 4;
 
         this.blinkInterval = 3;
         this.blinkIntervalOffset = 1;
@@ -28,27 +115,40 @@ class CafeBuffer extends GraphicsBuffer{
         this.isDoubleBlink = false;
         this.doubleBlinkChanceBonus = 0;
         this.alternativeRestingEye = false;
+
+        this.earMoveInterval = 5;
+        this.earIntervalOffset = 1.5;
+        this.timeUntilNextMove = 3;
+
+        this.isEarMoving = false;
+        this.earMoveTime = 0;
+        this.earFrame = 2; //not 0! default is 2
         
         //at 24 fps
         this.singleBlinkFrames = [0, 0, 1, 2, 2, 3, 3, -1, -1];
         this.doubleBlinkFrames = [0, 0, 1, 3, 1, 2, 2, 3, -1, -1, -1];
         this.longBlinkFrames  = [0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, -1, -1];
+        this.earMovementFrames = [2, 2, 3, 4, 4, 5, 6, 2] //f0 and f1 are eyes in ear's perspective
         this.wasLongBlink = false;
         this.firstDraw = true;
 
         this.loadRequiredResources();
     }
 
-    tickInternal(dt){
+
+    tickBlink(dt){
         let shouldUpdateFrame = false;
         if(this.isBlinking){
             this.blinkTime += dt;
-            let blinkData = this.getCurrentEyeFrame();
+
+            let blinkFrames = this.doubleBlink ? this.doubleBlinkFrames : this.singleBlinkFrames;
+            blinkFrames = this.isLongBlink? this.longBlinkFrames : blinkFrames;
+
+            let altFrameId = this.alternativeRestingEye? 3 : 0;
+            let blinkData = this.getAnimationFrame(this.blinkTime, blinkFrames, altFrameId);
             this.blinkFrame = blinkData.frame;
-
             shouldUpdateFrame = true; //always true to let the animation finish :)
-            
-
+        
             if(blinkData.finished) this.plotNextBlink();
         }
         else{
@@ -57,11 +157,39 @@ class CafeBuffer extends GraphicsBuffer{
                 this.startNewBlink();
             }
         }
-        
-        if(this.blinkTime >= this.blinkInterval){
-            this.startNewBlink();
-            this.blinkTime = 0;
+        return shouldUpdateFrame;
+    }
+
+    tickEar(dt){
+        let shouldUpdateFrame = false;
+        if(this.isEarMoving){
+            this.earMoveTime += dt;
+            let earData = this.getAnimationFrame(this.earMoveTime, this.earMovementFrames, 2);
+            this.earFrame = earData.frame;
+
+            shouldUpdateFrame = true;
+            if(earData.finished){
+                this.timeUntilNextMove = random(-this.earIntervalOffset, this.earIntervalOffset) + this.earMoveInterval;
+                this.isEarMoving = false;
+                
+            }
         }
+        else{
+            this.timeUntilNextMove -= dt;
+            if(this.timeUntilNextMove <= 0){
+                this.isEarMoving = true;
+                this.earMoveTime = 0; 
+            }
+        }
+        return shouldUpdateFrame;
+        
+    }
+
+    tickInternal(dt){
+        let shouldUpdateFrame = false;
+        shouldUpdateFrame |= this.tickBlink(dt);
+        shouldUpdateFrame |= this.tickEar(dt);
+    
 
         this.intendedY = this.intendedYRaw + (sin(this.internalClock) * 0.5 + 0.5) * 15;
         shouldUpdateFrame |= this.firstDraw;
@@ -69,10 +197,11 @@ class CafeBuffer extends GraphicsBuffer{
         return shouldUpdateFrame;
     }
 
-    getOffsetsFromFrameIndex(frameIndex){
-        let frame = frameIndex % (this.frameCountX * this.frameCountY);
-        let xOffset = (frame % this.frameCountX) * this.eyeFrameWidth;
-        let yOffset = floor(frame / this.frameCountX) * this.eyeFrameHeight;
+    getOffsetsFromFrameIndex(frameIndex, frameCountX, frameCountY, frameWidth, frameHeight){
+        
+        let frame = frameIndex % (frameCountX * frameCountY);
+        let xOffset = (frame % frameCountX) * frameWidth;
+        let yOffset = floor(frame / frameCountX) * frameHeight;
         return {x: xOffset, y: yOffset};
     }
 
@@ -92,74 +221,86 @@ class CafeBuffer extends GraphicsBuffer{
     }
 
     redraw(){
-        //instead of a full redraw, just redraw part of the face.
+        //since redrawing now can affect alpha, I am going to use a simple shader to do everything at once.
+        
         this.buffer.begin();
+    
         if(this.firstDraw){
-            clear();
-            texture(this.base); 
-            plane(this.sizex, this.sizey);
             this.firstDraw = false;
         }
-        else{
-            //create a quad to cover the face position:
-            //eye pos is measured relative to TL
-            //but we are drawing at the center
-
-            texture(this.base); 
-            push();
-
-            //build a simple quad
-            //for simplicity, use pixel uv 
-            translate(
-                -this.sizex * 0.5 + this.eyePosX,
-                -this.sizey * 0.5 + this.eyePosY
-            );
+        clear();
+        //texture(this.base); 
+        this.shader.setUniform("body", this.base);
+        this.shader.setUniform("earAndEyeAtlas", this.eyes);
 
 
+        let atlasWidthRCP = 1 / this.eyes.width;
+        let atlasHeightRCP = 1 / this.eyes.height;
 
-            let leftUV = this.eyePosX;
-            let topUV = this.eyePosY;
-            this.eyeSizeQuad(leftUV, topUV);
+        let eyeOffsets = this.getOffsetsFromFrameIndex(this.blinkFrame,
+                this.eyeFrameCountX, this.eyeFrameCountY,
+                this.eyeFrameWidth, this.eyeFrameHeight);
+        this.shader.setUniform("eyeAtlasInfo", [
+            eyeOffsets.x * atlasWidthRCP,
+            eyeOffsets.y * atlasHeightRCP,
+            this.eyeFrameWidth * atlasWidthRCP,
+            this.eyeFrameHeight * atlasHeightRCP
+        ]);
 
-            pop();
+        this.shader.setUniform("eyePartInfo", [
+            this.eyePosX / this.sizex,
+            this.eyePosY / this.sizey,
+            this.sizex / this.eyeFrameWidth,
+            this.sizey / this.eyeFrameHeight //this makes it so that we can just multiply on top
+        ]);
 
-        }
+        let earOffsets = this.getOffsetsFromFrameIndex(this.earFrame,
+                this.earFrameCountX, this.earFrameCountY,
+                this.earFrameWidth, this.earFrameHeight);
 
-        {
-            push()
-            translate(
-                -this.sizex * 0.5 + this.eyePosX,
-                -this.sizey * 0.5 + this.eyePosY
-            );
+        this.shader.setUniform("earAtlasInfo", [
+            earOffsets.x * atlasWidthRCP,
+            earOffsets.y * atlasHeightRCP,
+            this.earFrameWidth * atlasWidthRCP,
+            this.earFrameHeight * atlasHeightRCP
+        ]);
 
-            texture(this.eyes);
-            let offsets = this.getOffsetsFromFrameIndex(this.blinkFrame);
-            this.eyeSizeQuad(offsets.x, offsets.y)
-        }
-        pop();
+        this.shader.setUniform("earPartInfo", [
+            this.earPosX / this.sizex,
+            this.earPosY / this.sizey,
+            this.sizex / this.earFrameWidth,
+            this.sizey / this.earFrameHeight //this makes it so that we can just multiply on top
+        ]);
+
+
+
+
+        shader(this.shader);
+        quad(-1, -1, 1, -1, 1, 1, -1, 1);
+        this.firstDraw = false;
+    
         this.buffer.end();
         
         
     }
 
-    getCurrentEyeFrame(){
-        let blinkFrames = this.doubleBlink ? this.doubleBlinkFrames : this.singleBlinkFrames;
-        blinkFrames = this.isLongBlink? this.longBlinkFrames : blinkFrames;
-        let frameLength = blinkFrames.length;
+    getAnimationFrame(frameTime, frames, alternativeFrameId){
+
+        let frameLength = frames.length;
 
   
         //
         let spf = 1 / 24;
         let totalTime = frameLength * spf;
-        let normalizedTime = constrain(this.blinkTime / totalTime, 0, 1);
+        let normalizedTime = constrain(frameTime / totalTime, 0, 1);
         let blinkFinished = normalizedTime >= 1;
 
         let targetFrame = floor(normalizedTime * frameLength);
         targetFrame = min(targetFrame, frameLength - 1); 
 
-        let frameId = blinkFrames[targetFrame];
+        let frameId = frames[targetFrame];
         if(frameId === -1){
-            frameId = this.alternativeRestingEye? 3 : 0;
+            frameId = alternativeFrameId;//
         }
 
 
@@ -186,7 +327,7 @@ class CafeBuffer extends GraphicsBuffer{
 
     async loadRequiredResources(){
         this.base = await loadImage(this.bodyPath);
-        this.eyes = await loadImage(this.eyePath); //flipbook
+        this.eyes = await loadImage(this.eyeAndEarAtlasPath); //flipbook
         this.isReady = true;
 
     }
@@ -316,8 +457,9 @@ class ClockRoomBuffer extends GraphicsBuffer{
     redrawSubBuffer(){
         this.subBuffer.begin()
         //fetch hours
-        let firstDigit = floor(this.curHH / 10);
-        let secondDigit = this.curHH % 10;
+        let HHin12 = this.curHH % 12;
+        let firstDigit = floor(HHin12 / 10);
+        let secondDigit = HHin12 % 10;
 
         let thirdDigit = floor(this.curMM / 10);
         let fourthDigit = this.curMM % 10;
