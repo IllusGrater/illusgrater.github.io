@@ -1,6 +1,6 @@
 
 
-let cafeShaderVertSrc = `
+let commonQuadVertSrc = `
 precision highp float;
 varying vec2 vTexCoord;
 attribute vec3 aPosition;
@@ -85,6 +85,21 @@ void main() {
 `
 
 
+let backgroundShaderFragSrc = `
+precision highp float;
+varying vec2 vTexCoord;
+
+uniform sampler2D background;
+uniform sampler2D cafe;
+
+void main() {
+    vec4 color = texture2D(background, vTexCoord);
+
+    gl_FragColor = vec4(color.rgb, color.a);
+}
+
+`
+
 class CafeBuffer extends GraphicsBuffer{
     constructor(sizex, sizey, referenceSizeX, referenceSizeY, intendedX, intendedY,
          eyePosX, eyePosY, eyeFrameCountX, eyeFrameCountY,
@@ -105,7 +120,7 @@ class CafeBuffer extends GraphicsBuffer{
                                   //just to create the illusion of hair movement.   
         
 
-        this.shader = createShader(cafeShaderVertSrc, cafeShaderFragSrc);
+        this.shader = createShader(commonQuadVertSrc, cafeShaderFragSrc);
 
         this.eyePosX = eyePosX;
         this.eyePosY = eyePosY;
@@ -421,6 +436,8 @@ class ClockRoomBuffer extends GraphicsBuffer{
 
         this.clockX = clockX;
         this.clockY = clockY;
+        
+        this.shader = createShader(commonQuadVertSrc, backgroundShaderFragSrc);
 
         this.subBuffer = createFramebuffer( { width: 192, height: 64 });
         this.curHH = 0;
@@ -452,6 +469,8 @@ class ClockRoomBuffer extends GraphicsBuffer{
         this.sevenSegment = await loadImage(this.sevenSegmentPath);
         this.background = await loadImage(this.backgroundPath);
         this.isReady = true;
+
+        this.shader.setUniform("background", this.background);
 
     }
 
@@ -549,6 +568,13 @@ class ClockRoomBuffer extends GraphicsBuffer{
     redrawMainBuffer(){
 
         this.buffer.begin();
+
+
+        //to do - just move this directly to the main buffer, skips 1 draw
+        //shader(this.shader);
+        //quad(-1, -1, 1, -1, 1, 1, -1, 1);
+
+        
         texture(this.background);
         plane(this.sizex, this.sizey);
 
@@ -570,13 +596,30 @@ class ClockRoomBuffer extends GraphicsBuffer{
         //so we don't actually need to redraw everything
 
 
-
         this.buffer.end();
     }
 
     redraw(){
         this.redrawSubBuffer();
         this.redrawMainBuffer();
+
+    }
+
+    drawToMainBufferDirectly(){
+        texture(this.background);
+        plane(this.sizex, this.sizey);
+
+        push();
+        //i actually don't know where the text should go so just guess it until its right
+        //remember always scale before translate
+        //or its gonna go flying away :)
+        
+        translate(this.clockX, this.clockY);
+        scale(0.5);
+        texture(this.subBuffer);
+        plane(this.subBuffer.width, this.subBuffer.height);
+
+        pop();
 
     }
 

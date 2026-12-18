@@ -38,7 +38,7 @@ uniform sampler2D emissiveRegion;
 
 
 void main() {
-    vec4 color = texture2D(tex0, vTexCoord);
+    vec4 color = texture2D(tex0, vTexCoord); 
 
 
     vec2 uvExpansion = viewPortSize / referenceSize;
@@ -226,21 +226,13 @@ function draw(){
     
     updateBuffers(dt);
 
-
-    push();
-
     let scaleRatio = windowHeight / sourceHeight;
     let intendedWidth = sourceWidth * scaleRatio;
-    let drawPosX = windowWidth * 0.5 - intendedWidth * 0.5;
 
-    translate(-windowWidth * 0.5 + drawPosX, -windowHeight * 0.5);
-    scale(scaleRatio);
-    
-    renderFullFrame();
+    renderFullFrame(intendedWidth, scaleRatio);
 
 
 
-    pop();
 
     //set up the shader!!!!!!
 
@@ -305,7 +297,42 @@ function updateBuffers(dt){
     return shouldRedraw;
 }
 
-function renderFullFrame(){
+
+
+function renderFullFrame(intendedWidth, scaleRatio){
+    ///////// BG ///////////
+    push();
+    scale(scaleRatio);
+    buffers[0].drawToMainBufferDirectly();
+    pop();
+    push();
+
+
+    let drawPosX = windowWidth * 0.5 - intendedWidth * 0.5;
+
+    translate(-windowWidth * 0.5 + drawPosX, -windowHeight * 0.5);
+    scale(scaleRatio);
+
+    /////////// CAFE //////////
+    {
+        let cafe = buffers[1];
+        if(cafe.isReady){
+            push();
+            translate(cafe.intendedX, cafe.intendedY);
+            image(cafe.buffer, 0, 0);
+            pop();
+        }
+    }
+
+
+    ////// FG /////////
+    image(foregroundLayer, 0, foregroundOffset);
+    pop();
+    
+
+
+
+    /*
     for(let i = 0; i < buffers.length; i++){
         let buffer = buffers[i];
         if(!buffer.isReady) continue;
@@ -313,12 +340,11 @@ function renderFullFrame(){
         translate(buffer.intendedX, buffer.intendedY);
         image(buffer.buffer, 0, 0);
         pop();
-    }
+    }*/
 
     //the foreground is literally just the foreground
     //so we are not gonna give it an extra canvas here.
-    image(foregroundLayer, 0, foregroundOffset);
-    
+
 }
 
 
