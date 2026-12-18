@@ -113,41 +113,54 @@ let baseMultColorRamp = new TimeDefinedRamp();
 let accentColorRamp = new TimeDefinedRamp();
 let emissiveRamp = new TimeDefinedRamp();
 
+let clockroomBuffer = null;
+let cafeBuffer = null;
+
 
 
 async function setup(){
     createCanvas(windowWidth, windowHeight, WEBGL);
 
-
-
-    
-    buffers.push(new ClockRoomBuffer(2700, 1800, 0, 0, 
+    clockroomBuffer = new ClockRoomBuffer(2700, 1800, 2700, 1800, 
         "./assets/clockroom_bg.webp",
+        "./assets/clockroom_fg.webp",
+        "./assets/clockroom_em.webp",
+        "./assets/clockroom_em_mask.webp",
         "./assets/7seg_atlas.webp",
-        64, 64, -1060, 140
-    ));
+        64, 64, 290, 1040, 0, foregroundOffset, 2700 - 1024, 0
+    );
 
-
-    buffers.push(new CafeBuffer(
+    cafeBuffer = new CafeBuffer(
         1800, 1800, 1800, 1800, 405, 0,
         728, 405, 4, 4,
         563, 126, 2, 4,
          "./assets/clockroom_cafe_base.webp",
          "./assets/cafe_eye.webp",
          "./assets/clockroom_cafe_hair.webp",
-        ));
+    );
+    
+
+
+    
+    buffers.push(cafeBuffer);
+    buffers.push(clockroomBuffer);
+    
 
     //I PROBABLY HAVE ADHD, but i never got a check-up
     //so i don't know either
 
     noStroke();
+    cafeBuffer.loadRequiredResources();
+    //when this is ready, we call redraw on both cafe and clockroom, regardless of whether clockroom assets are loaded.
+    clockroomBuffer.setCafeBufferAndRelativePosition(
+        cafeBuffer.buffer,
+        cafeBuffer.intendedX,
+        cafeBuffer.intendedY
+    );
 
+    clockroomBuffer.loadRequiredResources();
 
-    for(let i = 0; i < buffers.length; i++){
-        let buffer = buffers[i];
-        await buffer.loadRequiredResources();
-    }
-
+    
     //it used to be png, now i replaced everything with webp
     //i would also like to replace everything with an atlas too
     //but that would also be a bit too far fetched
@@ -157,13 +170,6 @@ async function setup(){
 
     //also did you know that powerpoints are just zip files?
 
-    foregroundLayer = await loadImage("./assets/clockroom_fg.webp");
-    emissiveLayer = await loadImage("./assets/clockroom_em.webp");
-    emissiveMask = await loadImage("./assets/clockroom_em_mask.webp");
-
-    mixShader = createFilterShader(fragSrc);
-    mixShader.setUniform("emissiveLight", emissiveLayer);
-    mixShader.setUniform("emissiveRegion", emissiveMask);
 
     //you know, last time when i used p5.js, loadImage was still a sync function
     //they changed it to async now
@@ -244,19 +250,22 @@ function draw(){
     let emissive = emissiveRamp.getColorAtTime(curTime);
     
     
+    /*
     mixShader.setUniform("referenceSize", [intendedWidth, windowHeight]);
     mixShader.setUniform("viewPortSize", [windowWidth, windowHeight])
 
     mixShader.setUniform("bulbSizeOffset", [emissiveLayer.width / sourceWidth, emissiveLayer.height / sourceHeight, (sourceWidth - emissiveLayer.width) / sourceWidth, 0]);
     mixShader.setUniform("baseMultColor", getNormalizedColor(baseMultColor));
     mixShader.setUniform("accentColor", getNormalizedColor(accentColor));
-    mixShader.setUniform("emissiveColor", getNormalizedColor(emissive));
+    mixShader.setUniform("emissiveColor", getNormalizedColor(emissive));*/
+
+    clockroomBuffer.setEnvironmentColors(
+        baseMultColor, accentColor, emissive
+    );
 
     //this is expensive, i will kill it
-    filter(mixShader);
+    //filter(mixShader);
 
-
-    //fun part, the shader
 
 }
 
@@ -302,50 +311,7 @@ function updateBuffers(dt){
 
 function renderFullFrame(intendedWidth, scaleRatio){
     ///////// BG ///////////
-    push();
-    scale(scaleRatio);
-    buffers[0].drawToMainBufferDirectly();
-    pop();
-    push();
-
-
-    let drawPosX = windowWidth * 0.5 - intendedWidth * 0.5;
-
-    translate(-windowWidth * 0.5 + drawPosX, -windowHeight * 0.5);
-    scale(scaleRatio);
-
-    /////////// CAFE //////////
-    {
-        let cafe = buffers[1];
-        if(cafe.isReady){
-            push();
-            translate(cafe.intendedX, cafe.intendedY);
-            image(cafe.buffer, 0, 0);
-            pop();
-        }
-    }
-
-
-    ////// FG /////////
-    image(foregroundLayer, 0, foregroundOffset);
-    pop();
-    
-
-
-
-    /*
-    for(let i = 0; i < buffers.length; i++){
-        let buffer = buffers[i];
-        if(!buffer.isReady) continue;
-        push();
-        translate(buffer.intendedX, buffer.intendedY);
-        image(buffer.buffer, 0, 0);
-        pop();
-    }*/
-
-    //the foreground is literally just the foreground
-    //so we are not gonna give it an extra canvas here.
-
+    clockroomBuffer.drawToMainBufferDirectly(intendedWidth, windowHeight);
 }
 
 

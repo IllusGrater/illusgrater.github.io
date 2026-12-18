@@ -10,6 +10,7 @@ void main() {
 }
 `
 
+
 let cafeShaderFragSrc = `
 precision highp float;
 varying vec2 vTexCoord;
@@ -85,17 +86,108 @@ void main() {
 `
 
 
+
+//the staple shader
+//used for planes and stuff
+//quads are somehow built differently
+let backgroundShaderVertSrc = `
+precision highp float;
+uniform mat4 uModelViewMatrix;
+uniform mat4 uProjectionMatrix;
+attribute vec3 aPosition;
+attribute vec2 aTexCoord;
+varying vec2 vTexCoord;
+
+void main() {
+  vTexCoord = aTexCoord;
+  vec4 positionVec4 = vec4(aPosition, 1.0);
+  gl_Position = uProjectionMatrix * uModelViewMatrix * positionVec4;
+}
+`
+
 let backgroundShaderFragSrc = `
 precision highp float;
 varying vec2 vTexCoord;
 
+uniform vec4 digitClockPositionInfo; //xy offset, zw relative size
+uniform vec4 digitClockScaleInfo; //xy additional size, zw anchor
+
+uniform vec4 cafePositionInfo;
+uniform vec4 cafeScaleInfo;
+
+uniform vec4 forgroundPositionInfo;
+uniform vec4 forgroundScaleInfo;
+
+uniform vec4 emissivePositionInfo;
+uniform vec4 emissiveScaleInfo;
+
 uniform sampler2D background;
+uniform sampler2D foreground;
+uniform sampler2D digitClock;
 uniform sampler2D cafe;
+
+uniform sampler2D emissiveLight;
+uniform sampler2D emissiveRegion;
+
+uniform vec3 baseMultColor;
+uniform vec3 accentColor;
+uniform vec3 emissiveColor;
+
+vec4 premultAlphaBlend(vec4 base, vec4 over){
+
+    return base * (1.0 - over.a) + over.rgba;
+}
+
+vec4 sampleWithPositionInfoNoScale(vec2 uv, vec4 posInfo, sampler2D tex){
+    uv -= posInfo.xy;
+    uv *= posInfo.zw;
+
+    return texture2D(tex, uv);
+}
+
+vec4 sampleWithPositionInfo(vec2 uv, vec4 posInfo, vec4 scaleInfo, sampler2D tex){
+
+    
+    uv -= posInfo.xy;
+    uv *= posInfo.zw;
+    uv /= scaleInfo.xy;
+    uv += scaleInfo.zw;
+
+
+    return texture2D(tex, uv);
+}
 
 void main() {
     vec4 color = texture2D(background, vTexCoord);
+    vec4 clock = sampleWithPositionInfo(vTexCoord, digitClockPositionInfo, digitClockScaleInfo, digitClock);
+    vec4 cafe = sampleWithPositionInfoNoScale(vTexCoord, cafePositionInfo, cafe);
+    vec4 foreground = sampleWithPositionInfoNoScale(vTexCoord, forgroundPositionInfo, foreground);
 
-    gl_FragColor = vec4(color.rgb, color.a);
+    vec4 bulbs = sampleWithPositionInfoNoScale(vTexCoord, emissivePositionInfo, emissiveLight);
+
+    color = premultAlphaBlend(color, clock);
+    color = premultAlphaBlend(color, cafe);
+    color = premultAlphaBlend(color, foreground);
+
+    //no more rescaled
+    vec3 glowRegion = texture2D(emissiveRegion, vTexCoord).rgb;
+        glowRegion *= emissiveColor;
+    vec3 sourceColor = color.rgb;
+
+
+    //feature extraction
+    float features = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));
+    features = max(0.0, (features - 0.5) * 2.0);
+
+    vec3 accent = features * accentColor;
+    vec3 outColor = min(color.rgb * baseMultColor + accent, 1.0);
+
+    outColor.rgb = mix(outColor.rgb, sourceColor.rgb, glowRegion.rgb);
+    outColor.rgb = premultAlphaBlend(vec4(outColor, 1.0), bulbs).rgb;
+
+
+
+    gl_FragColor = vec4(outColor, 1.0);
 }
 
 `
@@ -159,7 +251,7 @@ class CafeBuffer extends GraphicsBuffer{
         this.longBlinkFrames  = [0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, -1, -1];
         this.earMovementFrames = [2, 2, 3, 4, 4, 5, 6, 2] //f0 and f1 are eyes in ear's perspective
         this.wasLongBlink = false;
-        this.firstDraw = true;
+        this.firstDraw = false;
 
         this.storedDeltaTime = 0; // trigger 1 update every 24 frames
 
@@ -386,6 +478,8 @@ class CafeBuffer extends GraphicsBuffer{
         ]);
 
 
+
+        this.redraw(); //immediate redraw
         this.isReady = true;
 
     }
@@ -423,21 +517,29 @@ GRATER (C) 2026
 class ClockRoomBuffer extends GraphicsBuffer{
     //notice how i didn't make a adjustable frame count here
     //unlike the eyes, i don't need to have more than 10 digits + a few dingbats
-    constructor(sizex, sizey, intendedX, intendedY, backgroundPath, sevenSegmentPath, frameWidth, frameHeight, clockX, clockY){
-        super(sizex, sizey, intendedX, intendedY);
-        this.intendedX = intendedX;
-        this.intendedY = intendedY;
+    constructor(sizex, sizey, referenceSizeX, referenceSizeY, backgroundPath, foregroundPath, emissiveLightPath, emissiveMaskPath, sevenSegmentPath, frameWidth, frameHeight, clockX, clockY, foregroundX, foregroundY, emissiveX, emissiveY){
+        super(sizex, sizey, 0, 0);
 
         this.sevenSegmentPath = sevenSegmentPath;
+        this.foregroundPath = foregroundPath;
         this.backgroundPath = backgroundPath;
+        this.emissiveLightPath = emissiveLightPath;
+        this.emissiveMaskPath = emissiveMaskPath;
 
         this.frameWidth = frameWidth;
         this.frameHeight = frameHeight;
 
+        this.referenceSizeX = referenceSizeX;
+        this.referenceSizeY = referenceSizeY;
+
         this.clockX = clockX;
         this.clockY = clockY;
+        this.foregroundX = foregroundX;
+        this.foregroundY = foregroundY;
+        this.emissiveX = emissiveX;
+        this.emissiveY = emissiveY;
         
-        this.shader = createShader(commonQuadVertSrc, backgroundShaderFragSrc);
+        this.shader = createShader(backgroundShaderVertSrc, backgroundShaderFragSrc);
 
         this.subBuffer = createFramebuffer( { width: 192, height: 64 });
         this.curHH = 0;
@@ -449,6 +551,7 @@ class ClockRoomBuffer extends GraphicsBuffer{
 
         this.showColon = true;
     }
+
 
 
     tickInternal(dt){
@@ -465,14 +568,61 @@ class ClockRoomBuffer extends GraphicsBuffer{
         return shouldRedraw;
     }
 
+    buildPositionInfo(posX, posY, bufferOrTexture){
+        return [
+            posX / this.referenceSizeX,
+            posY / this.referenceSizeY,
+            this.referenceSizeX / bufferOrTexture.width,
+            this.referenceSizeY / bufferOrTexture.height
+        ];
+    }
+
+    //because how many items needs to be loaded here, 
+    //we will slow this down and let cafe be drawn in the first place, without any problems
     async loadRequiredResources(){
         this.sevenSegment = await loadImage(this.sevenSegmentPath);
         this.background = await loadImage(this.backgroundPath);
+        this.foreground = await loadImage(this.foregroundPath);
+        this.emissiveLight = await loadImage(this.emissiveLightPath);
+        this.emissiveMask = await loadImage(this.emissiveMaskPath);
         this.isReady = true;
 
         this.shader.setUniform("background", this.background);
+        this.shader.setUniform("digitClock", this.subBuffer);
+        this.shader.setUniform("digitClockPositionInfo", this.buildPositionInfo(this.clockX, this.clockY, this.subBuffer));
+
+        this.shader.setUniform("digitClockScaleInfo", [
+            0.5, 0.5, 0.5, 0.5
+        ]);
+        
+
+        this.shader.setUniform("foreground", this.foreground);
+        this.shader.setUniform("forgroundPositionInfo", this.buildPositionInfo(this.foregroundX, this.foregroundY, this.foreground));
+
+        this.shader.setUniform("emissiveLight", this.emissiveLight);
+        this.shader.setUniform("emissivePositionInfo", this.buildPositionInfo(this.emissiveX, this.emissiveY, this.emissiveLight));
+        this.shader.setUniform("emissiveRegion", this.emissiveMask);
+    }
+
+    setEnvironmentColors(baseMult, accent, emissive){
+        //nothing happens just yet
+        this.shader.setUniform("baseMultColor", getNormalizedColor(baseMult));
+        this.shader.setUniform("accentColor", getNormalizedColor(accent));
+        this.shader.setUniform("emissiveColor", getNormalizedColor(emissive));
+    }
+
+    setCafeBufferAndRelativePosition(buffer, intendedX, intendedY){
+        this.shader.setUniform("cafe", buffer);
+        this.shader.setUniform("cafePositionInfo", [
+            intendedX / this.referenceSizeX,
+            intendedY / this.referenceSizeY,
+            this.referenceSizeX / buffer.width,
+            this.referenceSizeY / buffer.height
+        ]);
 
     }
+
+
 
     digitQuad(numberIdx, posX, posY, shrinkPadding){
         //everything happens mapped 1 to 1
@@ -562,69 +712,21 @@ class ClockRoomBuffer extends GraphicsBuffer{
 
 
 
-        this.subBuffer.end()
-    }
-
-    redrawMainBuffer(){
-
-        this.buffer.begin();
-
-
-        //to do - just move this directly to the main buffer, skips 1 draw
-        //shader(this.shader);
-        //quad(-1, -1, 1, -1, 1, 1, -1, 1);
-
-        
-        texture(this.background);
-        plane(this.sizex, this.sizey);
-
-        push();
-        //i actually don't know where the text should go so just guess it until its right
-        //remember always scale before translate
-        //or its gonna go flying away :)
-        
-        translate(this.clockX, this.clockY);
-        scale(0.5);
-        texture(this.subBuffer);
-        plane(this.subBuffer.width, this.subBuffer.height);
-
-        pop();
-
-        //and similarly
-        //we stamp the clock area
-
-        //so we don't actually need to redraw everything
-
-
-        this.buffer.end();
+        this.subBuffer.end();
     }
 
     redraw(){
         this.redrawSubBuffer();
-        //this.redrawMainBuffer();
-
     }
 
-    drawToMainBufferDirectly(){
-        texture(this.background);
-        plane(this.sizex, this.sizey);
+    drawToMainBufferDirectly(intendedWidth, intendedHeight){
 
         push();
-        //i actually don't know where the text should go so just guess it until its right
-        //remember always scale before translate
-        //or its gonna go flying away :)
-        
-        translate(this.clockX, this.clockY);
-        scale(0.5);
-        texture(this.subBuffer);
-        plane(this.subBuffer.width, this.subBuffer.height);
-
+        shader(this.shader);
+        plane(intendedWidth, intendedHeight);
         pop();
 
     }
-
-    //renders a 7 segment clock:
-
 
 
 }
