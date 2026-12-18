@@ -601,7 +601,7 @@ class ClockRoomBuffer extends GraphicsBuffer{
 
     redraw(){
         this.redrawSubBuffer();
-        this.redrawMainBuffer();
+        //this.redrawMainBuffer();
 
     }
 

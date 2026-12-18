@@ -252,6 +252,7 @@ function draw(){
     mixShader.setUniform("accentColor", getNormalizedColor(accentColor));
     mixShader.setUniform("emissiveColor", getNormalizedColor(emissive));
 
+    //this is expensive, i will kill it
     filter(mixShader);
 
 
