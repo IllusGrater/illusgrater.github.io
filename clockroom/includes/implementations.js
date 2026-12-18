@@ -23,9 +23,13 @@ uniform vec4 eyePartInfo;
 uniform vec4 earAtlasInfo;
 uniform vec4 earPartInfo;
 
+uniform vec4 tailAtlasInfo;
+uniform vec4 tailPartInfo;
+
 uniform sampler2D body;
 uniform sampler2D earAndEyeAtlas;
 uniform sampler2D hair;
+uniform sampler2D tail;
 
 
 float clipRect(vec2 uv){
@@ -38,7 +42,7 @@ float clipRect(vec2 uv){
     return L * R * U * D;
 }
 
-vec4 sampleAtlas(vec2 uv, vec4 atlasInfo, vec4 partInfo){
+vec4 sampleAtlas(vec2 uv, vec4 atlasInfo, vec4 partInfo, sampler2D atlas){
     //1. resize the uv to be exactly there
 
     uv -= partInfo.xy;
@@ -48,7 +52,7 @@ vec4 sampleAtlas(vec2 uv, vec4 atlasInfo, vec4 partInfo){
     scaledUV += atlasInfo.xy;
 
     
-    vec4 sample = texture2D(earAndEyeAtlas, scaledUV);
+    vec4 sample = texture2D(atlas, scaledUV);
     sample.rgb *= clipResult;
     sample.a *= clipResult;
     return sample;
@@ -71,14 +75,24 @@ void main() {
     vec4 hairSample = texture2D(hair, swayUV);
 
     vec4 outColor = color;
-    vec4 eyeSample = sampleAtlas(vTexCoord, eyeAtlasInfo, eyePartInfo);
+    vec4 eyeSample = sampleAtlas(vTexCoord, eyeAtlasInfo, eyePartInfo, earAndEyeAtlas);
+    vec4 earSample = sampleAtlas(vTexCoord, earAtlasInfo, earPartInfo, earAndEyeAtlas);
 
-    vec4 earSample = sampleAtlas(vTexCoord, earAtlasInfo, earPartInfo);
+
+    //surprisingly it works out of the box
+    float tailpin = 1.0 - exp(-vTexCoord.y * 2.0 + 0.5);
+    float tailSway = sin(time + vTexCoord.y * 6.28) * 0.1;
+    vec2 domainWarppedTailUV = vTexCoord;
+    domainWarppedTailUV.x += tailSway * tailpin;
+    vec4 tailSample = sampleAtlas(domainWarppedTailUV, tailAtlasInfo, tailPartInfo, tail);
+    hairSample = premultAlphaBlend(hairSample, tailSample);
 
 
     outColor = premultAlphaBlend(hairSample, outColor);
+    
     outColor = premultAlphaBlend(outColor, earSample);
     outColor = premultAlphaBlend(outColor, eyeSample);
+
     
 
     gl_FragColor = vec4(outColor.rgb, outColor.a);
@@ -115,11 +129,13 @@ uniform vec4 digitClockScaleInfo; //xy additional size, zw anchor
 uniform vec4 cafePositionInfo;
 uniform vec4 cafeScaleInfo;
 
-uniform vec4 forgroundPositionInfo;
+uniform vec4 foregroundPositionInfo;
 uniform vec4 forgroundScaleInfo;
 
 uniform vec4 emissivePositionInfo;
 uniform vec4 emissiveScaleInfo;
+
+uniform float backgroundFadeIn;
 
 uniform sampler2D background;
 uniform sampler2D foreground;
@@ -160,10 +176,20 @@ vec4 sampleWithPositionInfo(vec2 uv, vec4 posInfo, vec4 scaleInfo, sampler2D tex
 void main() {
     vec4 color = texture2D(background, vTexCoord);
     vec4 clock = sampleWithPositionInfo(vTexCoord, digitClockPositionInfo, digitClockScaleInfo, digitClock);
-    vec4 cafe = sampleWithPositionInfoNoScale(vTexCoord, cafePositionInfo, cafe);
-    vec4 foreground = sampleWithPositionInfoNoScale(vTexCoord, forgroundPositionInfo, foreground);
+    vec4 cafe = sampleWithPositionInfo(vTexCoord, cafePositionInfo, cafeScaleInfo, cafe);
+
+    vec2 foregroundTexcoord = vTexCoord;
+    foregroundTexcoord.y -= 0.1 * pow(1.0 - backgroundFadeIn, 4.0);
+    vec4 foreground = sampleWithPositionInfoNoScale(foregroundTexcoord, foregroundPositionInfo, foreground);
 
     vec4 bulbs = sampleWithPositionInfoNoScale(vTexCoord, emissivePositionInfo, emissiveLight);
+
+    //this only affects color, not alpha and other things
+    color.rgb *= backgroundFadeIn;
+    clock.rgb *= backgroundFadeIn;
+    foreground.rgb *= backgroundFadeIn;
+    bulbs.rgb *= backgroundFadeIn;
+
 
     color = premultAlphaBlend(color, clock);
     color = premultAlphaBlend(color, cafe);
@@ -196,7 +222,8 @@ class CafeBuffer extends GraphicsBuffer{
     constructor(sizex, sizey, referenceSizeX, referenceSizeY, intendedX, intendedY,
          eyePosX, eyePosY, eyeFrameCountX, eyeFrameCountY,
          earPosX, earPosY, earFrameCountX, earFrameCountY,
-          bodyPath, eyeAndEarAtlasPath, hairPath){
+         tailPosX, tailPosY, tailFrameCountX, tailFrameCountY, tailScaleX,
+          bodyPath, eyeAndEarAtlasPath, hairPath, tailPath){
         super(sizex, sizey, intendedX, intendedY);
 
         this.referenceSizeX = referenceSizeX;
@@ -210,6 +237,7 @@ class CafeBuffer extends GraphicsBuffer{
         this.eyeAndEarAtlasPath = eyeAndEarAtlasPath;
         this.hairPath = hairPath; //i am thinking about just a simple sway in the shader
                                   //just to create the illusion of hair movement.   
+        this.tailPath = tailPath;
         
 
         this.shader = createShader(commonQuadVertSrc, cafeShaderFragSrc);
@@ -226,6 +254,13 @@ class CafeBuffer extends GraphicsBuffer{
         this.earFrameCountX = earFrameCountX;
         this.earFrameCountY = earFrameCountY;
 
+        this.tailPosX = tailPosX;
+        this.tailPosY = tailPosY;
+        this.tailFrameCountX = tailFrameCountX;
+        this.tailFrameCountY = tailFrameCountY;
+        this.tailScaleX = tailScaleX;
+        this.tailScaleY = tailScaleX;
+
         this.blinkInterval = 3;
         this.blinkIntervalOffset = 1;
         this.timeUntilNextBlink = 1; // starter bonus :3
@@ -236,6 +271,7 @@ class CafeBuffer extends GraphicsBuffer{
         this.isDoubleBlink = false;
         this.doubleBlinkChanceBonus = 0;
         this.alternativeRestingEye = false;
+        this.wasLongBlink = false;
 
         this.earMoveInterval = 5;
         this.earIntervalOffset = 1.5;
@@ -244,18 +280,33 @@ class CafeBuffer extends GraphicsBuffer{
         this.isEarMoving = false;
         this.earMoveTime = 0;
         this.earFrame = 2; //not 0! default is 2
+
+        //could have generalized this system but its fine for now
+        //we only have this many parts to animate.
+        this.isTailMoving = false;
+        this.tailMoveInterval = 4;
+        this.tailMoveIntervalOffset = 2.0;
+        this.timeUntilNextTailMove = 4.0;
+
+        this.isTailMoving = false;
+        this.tailMoveTime = 0;
+        this.tailFrame = 5; //invisible
+
         
         //at 24 fps
         this.singleBlinkFrames = [0, 0, 1, 2, 2, 3, 3, -1, -1];
         this.doubleBlinkFrames = [0, 0, 1, 3, 1, 2, 2, 3, -1, -1, -1];
         this.longBlinkFrames  = [0, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, -1, -1];
-        this.earMovementFrames = [2, 2, 3, 4, 4, 5, 6, 2] //f0 and f1 are eyes in ear's perspective
-        this.wasLongBlink = false;
+        this.earMovementFrames = [2, 2, 3, 4, 4, 5, 6, 2]; //f0 and f1 are eyes in ear's perspective
+        this.tailMovementFrames = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
+
         this.firstDraw = false;
 
         this.storedDeltaTime = 0; // trigger 1 update every 24 frames
 
         this.loadRequiredResources();
+
+
     }
 
 
@@ -308,6 +359,33 @@ class CafeBuffer extends GraphicsBuffer{
         
     }
 
+
+    
+    tickTail(dt){
+        let shouldUpdateFrame = false; //force always if you want full effect
+        if(this.isTailMoving){
+            this.tailMoveTime += dt;
+            let tailData = this.getAnimationFrame(this.tailMoveTime, this.tailMovementFrames, 2);
+            this.tailFrame = tailData.frame;
+
+            shouldUpdateFrame = true;
+            if(tailData.finished){
+                this.timeUntilNextTailMove = random(-this.tailMoveIntervalOffset, this.tailMoveIntervalOffset) + this.tailMoveInterval;
+                this.isTailMoving = false;
+                
+            }
+        }
+        else{
+            this.timeUntilNextTailMove -= dt;
+            if(this.timeUntilNextTailMove <= 0){
+                this.isTailMoving = true;
+                this.tailMoveTime = 0; 
+            }
+        }
+        return shouldUpdateFrame;
+        
+    }
+
     tickInternal(dt){
         this.storedDeltaTime += dt;
         if(this.storedDeltaTime < 0.08) return false;
@@ -316,6 +394,7 @@ class CafeBuffer extends GraphicsBuffer{
         let shouldUpdateFrame = true; //since we already have the 24 fps limit, we can let them redraw
         shouldUpdateFrame |= this.tickBlink(this.storedDeltaTime);
         shouldUpdateFrame |= this.tickEar(this.storedDeltaTime);
+        shouldUpdateFrame |= this.tickTail(this.storedDeltaTime);
         
         this.intendedY = this.intendedYRaw + (sin(this.internalClock) * 0.5 + 0.5) * 15;
         shouldUpdateFrame |= this.firstDraw;
@@ -353,13 +432,7 @@ class CafeBuffer extends GraphicsBuffer{
         
         this.buffer.begin();
     
-        if(this.firstDraw){
-            this.firstDraw = false;
-        }
         clear();
-        //texture(this.base); 
-
-
 
         let atlasWidthRCP = 1 / this.eyesAndEars.width;
         let atlasHeightRCP = 1 / this.eyesAndEars.height;
@@ -384,6 +457,19 @@ class CafeBuffer extends GraphicsBuffer{
             earOffsets.y * atlasHeightRCP,
             this.earFrameWidth * atlasWidthRCP,
             this.earFrameHeight * atlasHeightRCP
+        ]);
+
+        let tailAtlasWidthRcp = 1 / this.tail.width;
+        let tailAtlasHeightRcp = 1 / this.tail.height;
+
+        let tailOffsets = this.getOffsetsFromFrameIndex(this.tailFrame,
+        this.tailFrameCountX, this.tailFrameCountY,
+        this.tailFrameWidth, this.tailFrameHeight);
+        this.shader.setUniform("tailAtlasInfo", [
+            tailOffsets.x * tailAtlasWidthRcp,
+            tailOffsets.y * tailAtlasHeightRcp,
+            this.tailFrameWidth * tailAtlasWidthRcp,
+            this.tailFrameHeight * tailAtlasHeightRcp
         ]);
 
 
@@ -446,6 +532,7 @@ class CafeBuffer extends GraphicsBuffer{
         this.base = await loadImage(this.bodyPath);
         this.eyesAndEars = await loadImage(this.eyeAndEarAtlasPath); //flipbook
         this.hair = await loadImage(this.hairPath);
+        this.tail = await loadImage(this.tailPath);
 
         this.eyeFrameWidth = this.eyesAndEars.width / this.eyeFrameCountX;
         this.eyeFrameHeight = this.eyesAndEars.height / this.eyeFrameCountY;
@@ -453,13 +540,15 @@ class CafeBuffer extends GraphicsBuffer{
         this.earFrameWidth = this.eyesAndEars.width / this.earFrameCountX;
         this.earFrameHeight = this.eyesAndEars.height / this.earFrameCountY;
 
-
+        this.tailFrameWidth = this.tail.width / this.tailFrameCountX;
+        this.tailFrameHeight = this.tail.height / this.tailFrameCountY;
 
 
 
         this.shader.setUniform("body", this.base);
         this.shader.setUniform("earAndEyeAtlas", this.eyesAndEars);
         this.shader.setUniform("hair", this.hair);
+        this.shader.setUniform("tail", this.tail);
 
 
 
@@ -476,6 +565,14 @@ class CafeBuffer extends GraphicsBuffer{
             this.referenceSizeX / this.earFrameWidth,
             this.referenceSizeY / this.earFrameHeight //this makes it so that we can just multiply on top
         ]);
+
+        this.shader.setUniform("tailPartInfo", [
+            this.tailPosX / this.referenceSizeX,
+            this.tailPosY / this.referenceSizeY,
+            this.referenceSizeX / (this.tailFrameWidth * this.tailScaleX),
+            this.referenceSizeY / (this.tailFrameHeight * this.tailScaleY)
+        ]);
+
 
 
 
@@ -550,6 +647,9 @@ class ClockRoomBuffer extends GraphicsBuffer{
         this.prevSS = 0;
 
         this.showColon = true;
+
+        this.backgroundFadeIn = 0;
+        this.backgroundFadeInTime = 3;
     }
 
 
@@ -564,6 +664,13 @@ class ClockRoomBuffer extends GraphicsBuffer{
         let shouldRedraw = this.curHH != this.prevHH ||
                            this.curMM != this.prevMM ||
                            this.curSS != this.prevSS;
+
+
+        if(this.isReady && this.backgroundFadeIn <= this.backgroundFadeInTime){
+            this.backgroundFadeIn += dt;
+            let fadeInTime = constrain(this.backgroundFadeIn / this.backgroundFadeInTime, 0, 1);
+            this.shader.setUniform("backgroundFadeIn", fadeInTime)
+        }
 
         return shouldRedraw;
     }
@@ -597,7 +704,7 @@ class ClockRoomBuffer extends GraphicsBuffer{
         
 
         this.shader.setUniform("foreground", this.foreground);
-        this.shader.setUniform("forgroundPositionInfo", this.buildPositionInfo(this.foregroundX, this.foregroundY, this.foreground));
+        this.shader.setUniform("foregroundPositionInfo", this.buildPositionInfo(this.foregroundX, this.foregroundY, this.foreground));
 
         this.shader.setUniform("emissiveLight", this.emissiveLight);
         this.shader.setUniform("emissivePositionInfo", this.buildPositionInfo(this.emissiveX, this.emissiveY, this.emissiveLight));
@@ -611,7 +718,7 @@ class ClockRoomBuffer extends GraphicsBuffer{
         this.shader.setUniform("emissiveColor", getNormalizedColor(emissive));
     }
 
-    setCafeBufferAndRelativePosition(buffer, intendedX, intendedY){
+    setCafeBufferAndRelativePosition(buffer, intendedX, intendedY, cafeRefSizeX, cafeRefSizeY){
         this.shader.setUniform("cafe", buffer);
         this.shader.setUniform("cafePositionInfo", [
             intendedX / this.referenceSizeX,
@@ -620,6 +727,20 @@ class ClockRoomBuffer extends GraphicsBuffer{
             this.referenceSizeY / buffer.height
         ]);
 
+        this.shader.setUniform("cafeScaleInfo", [
+            cafeRefSizeX / buffer.width, cafeRefSizeY / buffer.height, 0, 0
+        ]);
+
+    }
+
+    setCafeIntendedPos(buffer, intendedX, intendedY){
+        
+        this.shader.setUniform("cafePositionInfo", [
+            intendedX / this.referenceSizeX,
+            intendedY / this.referenceSizeY,
+            this.referenceSizeX / buffer.width,
+            this.referenceSizeY / buffer.height
+        ]);
     }
 
 
@@ -650,23 +771,23 @@ class ClockRoomBuffer extends GraphicsBuffer{
         let topUV = verticalOffset;
         let bottomUV = verticalOffset + this.frameHeight;
 
-        push();
         //note that you can shrink padding
         //so, well.
         //shrink padding shrinks at both left and right side
-        translate(-shrinkPadding + posX, posY);
+        let xOffset = -shrinkPadding + posX;
+        let yOffset = posY;
 
-        beginShape();
-        vertex(0, 0, leftUV, topUV);
-        vertex(shrinkedWidth, 0, rightUV, topUV);
-        vertex(shrinkedWidth, this.frameHeight, rightUV, bottomUV);
-        vertex(0, this.frameHeight, leftUV, bottomUV);
-        endShape();
-
-        pop();
+        
+        //eureka! i can just batch a bunch of quads at once.
+        vertex(xOffset, yOffset, leftUV, topUV);
+        vertex(shrinkedWidth + xOffset, yOffset, rightUV, topUV);
+        vertex(shrinkedWidth + xOffset, this.frameHeight + yOffset, rightUV, bottomUV);
+        vertex(xOffset, this.frameHeight + yOffset, leftUV, bottomUV);
     }
 
     redrawSubBuffer(){
+
+        //this is actually pretty slow so I might change that to a shader too
         this.subBuffer.begin()
         //fetch hours
         let HHin12 = this.curHH % 12;
@@ -699,14 +820,19 @@ class ClockRoomBuffer extends GraphicsBuffer{
         //strange that processing uses different coordinates in WEBGL and canvas mode
         //i feel like they could have unified it long ago
         
+        //still pretty slow to be fair,
+        //unless I just draw it in the shader directly.
+        //this will require a bit of refactoring, though.
         let drawHead = 0;
         texture(this.sevenSegment);
 
+        beginShape(QUADS);
         for(let i = 0; i < digits.length; i++){
             let id = digits[i];
             this.digitQuad(id, drawHead, 0, 7);
             drawHead += 30;
         }
+        endShape()
 
         pop();
 

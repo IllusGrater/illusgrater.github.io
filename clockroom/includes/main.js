@@ -131,12 +131,14 @@ async function setup(){
     );
 
     cafeBuffer = new CafeBuffer(
-        1800, 1800, 1800, 1800, 405, 0,
+        1200, 1200, 1800, 1800, 405, 0,
         728, 405, 4, 4,
         563, 126, 2, 4,
+        797, 1031, 3, 3, 3, //768 -> 256
          "./assets/clockroom_cafe_base.webp",
          "./assets/cafe_eye.webp",
          "./assets/clockroom_cafe_hair.webp",
+         "./assets/clockroom_cafe_tail.webp",
     );
     
 
@@ -155,7 +157,9 @@ async function setup(){
     clockroomBuffer.setCafeBufferAndRelativePosition(
         cafeBuffer.buffer,
         cafeBuffer.intendedX,
-        cafeBuffer.intendedY
+        cafeBuffer.intendedY,
+        cafeBuffer.referenceSizeX,
+        cafeBuffer.referenceSizeY
     );
 
     clockroomBuffer.loadRequiredResources();
@@ -223,9 +227,7 @@ function draw(){
     }
 
 
-
-
-    background(0);
+    clear();
     let dt = deltaTime / 1000; //i still find it weird that p5 use ms by default
     lifetime += dt;
 
@@ -234,10 +236,6 @@ function draw(){
 
     let scaleRatio = windowHeight / sourceHeight;
     let intendedWidth = sourceWidth * scaleRatio;
-
-    renderFullFrame(intendedWidth, scaleRatio);
-
-
 
 
     //set up the shader!!!!!!
@@ -250,6 +248,21 @@ function draw(){
     let emissive = emissiveRamp.getColorAtTime(curTime);
     
     
+
+
+    clockroomBuffer.setCafeIntendedPos(cafeBuffer.buffer, cafeBuffer.intendedX, cafeBuffer.intendedY);
+    clockroomBuffer.setEnvironmentColors(
+        baseMultColor, accentColor, emissive
+    );
+
+    renderFullFrame(intendedWidth, scaleRatio);
+
+
+
+
+
+
+    //this is expensive, i will kill it
     /*
     mixShader.setUniform("referenceSize", [intendedWidth, windowHeight]);
     mixShader.setUniform("viewPortSize", [windowWidth, windowHeight])
@@ -258,12 +271,6 @@ function draw(){
     mixShader.setUniform("baseMultColor", getNormalizedColor(baseMultColor));
     mixShader.setUniform("accentColor", getNormalizedColor(accentColor));
     mixShader.setUniform("emissiveColor", getNormalizedColor(emissive));*/
-
-    clockroomBuffer.setEnvironmentColors(
-        baseMultColor, accentColor, emissive
-    );
-
-    //this is expensive, i will kill it
     //filter(mixShader);
 
 
